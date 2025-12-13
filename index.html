@@ -1,0 +1,715 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Doepke DFS 4 – 4-polig Typ A (3D + transparent + Animation + Lernmodus)</title>
+  <style>
+    html, body { height: 100%; margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial; }
+    #app { position: fixed; inset: 0; background: #0b0f14; }
+
+    .hud {
+      position: fixed; left: 12px; bottom: 12px; color: #cfe6ff; opacity: .92;
+      background: rgba(0,0,0,.35); padding: 10px 12px; border-radius: 12px;
+      backdrop-filter: blur(6px); max-width: 1040px; line-height: 1.35;
+      pointer-events: none;
+    }
+    .hud b { color: #fff; }
+    .badge { display:inline-block; padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,.08); margin-right: 6px; }
+    .hint { margin-top: 6px; opacity: .9; }
+
+    /* Info overlay (clickable parts) */
+    .info {
+      position: fixed; right: 12px; top: 12px;
+      width: min(420px, calc(100vw - 24px));
+      background: rgba(0,0,0,.45);
+      color: #e7f3ff;
+      border: 1px solid rgba(154,209,255,.35);
+      border-radius: 14px;
+      padding: 12px 12px 10px;
+      backdrop-filter: blur(8px);
+      box-shadow: 0 10px 30px rgba(0,0,0,.25);
+    }
+    .info h3 { margin: 0 0 6px; font-size: 16px; }
+    .info p { margin: 0; font-size: 14px; line-height: 1.35; opacity: .95; }
+    .info .row { display:flex; gap: 10px; align-items: center; margin-top: 10px; }
+    .info button {
+      cursor: pointer; border: 1px solid rgba(154,209,255,.35);
+      background: rgba(255,255,255,.06);
+      color: #e7f3ff; border-radius: 10px; padding: 6px 10px;
+    }
+    .info .small { font-size: 12px; opacity: .9; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+
+  <div class="info" id="info">
+    <h3 id="infoTitle">Lernmodus</h3>
+    <p id="infoText">
+      Klicke ein Bauteil an (z. B. Ringkern, Auslösespule, Kontakte, TEST), um eine Erklärung zu sehen.
+    </p>
+    <div class="row">
+      <button id="clearSel">Auswahl löschen</button>
+      <span class="small">Tipp: Scroll = Zoom · Ziehen = Drehen</span>
+    </div>
+  </div>
+
+  <div class="hud">
+    <div style="margin-bottom:6px;">
+      <span class="badge">Doepke DFS 4 (Label)</span>
+      <span class="badge">4-polig · Typ A</span>
+      <span class="badge">N links</span>
+      <span class="badge">Fehlerstrompfad (PE)</span>
+      <span class="badge">LED Kontaktstatus</span>
+      <span class="badge">3~ Animation</span>
+      <span class="badge">Klick = Erklärung</span>
+    </div>
+    <div>
+      <b>GUI rechts:</b> EIN/AUS · Test · Fehlerstrom · Reset · Transparenz · Labels · 3~ Einstellungen
+      <div class="hint"><b>Hinweis:</b> didaktisches Modell (keine originale Innenkonstruktion).</div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.161.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.161.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { GUI } from "three/addons/libs/lil-gui.module.min.js";
+
+    // ---------- DOM (info overlay) ----------
+    const infoEl = document.getElementById("info");
+    const infoTitle = document.getElementById("infoTitle");
+    const infoText = document.getElementById("infoText");
+    document.getElementById("clearSel").addEventListener("click", () => clearSelection());
+
+    function setInfo(title, text){
+      infoTitle.textContent = title;
+      infoText.textContent = text;
+    }
+
+    // ---------- Scene ----------
+    const app = document.getElementById("app");
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(0x0b0f14, 7, 20);
+
+    const camera = new THREE.PerspectiveCamera(45, innerWidth/innerHeight, 0.1, 300);
+    camera.position.set(7.2, 4.6, 8.9);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    app.appendChild(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight(0xaad7ff, 0x0b0f14, 0.95));
+    const key = new THREE.DirectionalLight(0xffffff, 1.25);
+    key.position.set(7, 10, 6);
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0x9ad1ff, 0.55);
+    rim.position.set(-8, 3, -7);
+    scene.add(rim);
+
+    const grid = new THREE.GridHelper(26, 26, 0x1a2a3a, 0x112030);
+    grid.position.y = -2.1;
+    scene.add(grid);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 0.2, 0);
+
+    // ---------- Materials ----------
+    const matPlastic = new THREE.MeshStandardMaterial({ color: 0x1b2430, roughness: 0.55, metalness: 0.05 });
+    const matMetal   = new THREE.MeshStandardMaterial({ color: 0xa8b2bd, roughness: 0.25, metalness: 0.85 });
+    const matCopper  = new THREE.MeshStandardMaterial({ color: 0xc57a35, roughness: 0.35, metalness: 0.75 });
+    const matRed     = new THREE.MeshStandardMaterial({ color: 0xd74b4b, roughness: 0.45, metalness: 0.05 });
+    const matPE      = new THREE.MeshStandardMaterial({ color: 0x7bff7b, roughness: 0.40, metalness: 0.05, emissive: 0x001100 });
+    const matHousing = new THREE.MeshPhysicalMaterial({
+      color: 0x7aa6d6, roughness: 0.14, metalness: 0.0,
+      transmission: 0.92, thickness: 0.9, transparent: true, opacity: 0.35, ior: 1.4
+    });
+
+    // highlight material (applied temporarily by tweaking emissive)
+    function highlightOn(mesh){
+      if (!mesh?.material) return;
+      const m = mesh.material;
+      if (!m.userData) m.userData = {};
+      if (m.userData._oldEmissive === undefined){
+        m.userData._oldEmissive = m.emissive ? m.emissive.clone() : new THREE.Color(0x000000);
+        m.userData._oldEmissiveIntensity = m.emissiveIntensity ?? 0;
+      }
+      if (!m.emissive) m.emissive = new THREE.Color(0x112233);
+      m.emissive.set(0x335577);
+      m.emissiveIntensity = 0.85;
+    }
+    function highlightOff(mesh){
+      const m = mesh?.material;
+      if (!m?.userData) return;
+      if (m.userData._oldEmissive !== undefined){
+        if (!m.emissive) m.emissive = new THREE.Color(0x000000);
+        m.emissive.copy(m.userData._oldEmissive);
+        m.emissiveIntensity = m.userData._oldEmissiveIntensity;
+        delete m.userData._oldEmissive;
+        delete m.userData._oldEmissiveIntensity;
+      }
+    }
+
+    // ---------- Helper: Label Sprites ----------
+    function makeLabelSprite(text, { fontSize = 46, padding = 18, border = "rgba(154,209,255,0.65)" } = {}) {
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      ctx.font = `700 ${fontSize}px system-ui, -apple-system, Segoe UI, Roboto, Arial`;
+      const metrics = ctx.measureText(text);
+      const w = Math.ceil(metrics.width + padding * 2);
+      const h = Math.ceil(fontSize + padding * 2);
+      canvas.width = w; canvas.height = h;
+
+      ctx.fillStyle = "rgba(0,0,0,0.55)";
+      const r = 16;
+      ctx.beginPath();
+      ctx.moveTo(r, 0);
+      ctx.arcTo(w, 0, w, h, r);
+      ctx.arcTo(w, h, 0, h, r);
+      ctx.arcTo(0, h, 0, 0, r);
+      ctx.arcTo(0, 0, w, 0, r);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(207,230,255,0.98)";
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, padding, h/2);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+      const sprite = new THREE.Sprite(mat);
+      const scale = 0.0105;
+      sprite.scale.set(w * scale, h * scale, 1);
+      return sprite;
+    }
+
+    // ---------- Helper: Front label texture ----------
+    function makeFrontLabelTexture(lines) {
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      canvas.width = 1024; canvas.height = 1280;
+
+      ctx.fillStyle = "rgb(15,20,28)";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = "rgba(255,255,255,0.05)";
+      ctx.fillRect(0, 0, canvas.width, 120);
+
+      ctx.fillStyle = "rgba(207,230,255,0.95)";
+      ctx.font = "800 64px system-ui, -apple-system, Segoe UI, Roboto, Arial";
+      ctx.fillText("Doepke", 64, 85);
+
+      ctx.font = "750 56px system-ui, -apple-system, Segoe UI, Roboto, Arial";
+      let y = 210;
+      for (const l of lines) { ctx.fillStyle = "rgba(207,230,255,0.92)"; ctx.fillText(l, 64, y); y += 88; }
+
+      ctx.fillStyle = "rgba(255,255,255,0.10)";
+      ctx.fillRect(64, 980, 896, 2);
+      ctx.fillRect(64, 1040, 420, 120);
+      ctx.fillRect(540, 1040, 420, 120);
+
+      ctx.fillStyle = "rgba(207,230,255,0.85)";
+      ctx.font = "700 42px system-ui, -apple-system, Segoe UI, Roboto, Arial";
+      ctx.fillText("TEST", 92, 1115);
+      ctx.fillText("IΔn", 570, 1115);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = renderer.capabilities.getMaxAnisotropy?.() ?? 1;
+      return tex;
+    }
+
+    // ---------- RCD Group ----------
+    const rcd = new THREE.Group();
+    scene.add(rcd);
+
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(3.6, 4.6, 2.0), matHousing);
+    housing.position.set(0, 0.25, 0);
+    rcd.add(housing);
+
+    const frontLines = [
+      "DFS 4 040-4/0,03-A",
+      "4-polig · Typ A · N links",
+      "In 40 A     IΔn 30 mA",
+      "230/400 V~ 50 Hz"
+    ];
+    const face = new THREE.Mesh(
+      new THREE.BoxGeometry(3.25, 4.1, 0.08),
+      new THREE.MeshStandardMaterial({ map: makeFrontLabelTexture(frontLines), roughness: 0.75, metalness: 0.0 })
+    );
+    face.position.set(0, 0.3, 1.02);
+    rcd.add(face);
+
+    const terminals = new THREE.Mesh(new THREE.BoxGeometry(3.25, 0.8, 1.8), matPlastic);
+    terminals.position.set(0, -1.75, 0);
+    rcd.add(terminals);
+
+    const topTerm = new THREE.Mesh(new THREE.BoxGeometry(3.25, 0.65, 1.8), matPlastic);
+    topTerm.position.set(0, 2.05, 0);
+    rcd.add(topTerm);
+
+    // Screws -> N L1 L2 L3 (N left)
+    const screwGeo = new THREE.CylinderGeometry(0.09, 0.09, 0.18, 24);
+    const termX = [-1.2, -0.4, 0.4, 1.2];
+    const termNames = ["N", "L1", "L2", "L3"];
+    const termBorders = ["rgba(74,163,255,0.75)", "rgba(255,90,90,0.75)", "rgba(255,196,74,0.75)", "rgba(86,240,140,0.75)"];
+
+    const screwMeshes = [];
+    for (let i=0; i<4; i++){
+      const s1 = new THREE.Mesh(screwGeo, matMetal);
+      s1.rotation.x = Math.PI/2; s1.position.set(termX[i], -1.75, 0.82);
+      rcd.add(s1); screwMeshes.push(s1);
+
+      const s2 = new THREE.Mesh(screwGeo, matMetal);
+      s2.rotation.x = Math.PI/2; s2.position.set(termX[i], 2.05, 0.82);
+      rcd.add(s2); screwMeshes.push(s2);
+    }
+
+    // Lever & test
+    const leverPivot = new THREE.Group();
+    leverPivot.position.set(1.25, 1.55, 1.06);
+    rcd.add(leverPivot);
+
+    const lever = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.55, 0.38), matPlastic);
+    lever.position.set(0, -0.15, 0);
+    leverPivot.add(lever);
+
+    const testBtn = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.38, 0.24), matRed);
+    testBtn.position.set(-1.25, 1.7, 1.06);
+    rcd.add(testBtn);
+
+    // Inner: torus + wires
+    const torus = new THREE.Mesh(
+      new THREE.TorusGeometry(0.72, 0.18, 22, 72),
+      new THREE.MeshStandardMaterial({ color: 0x2e3b4a, roughness: 0.55, metalness: 0.05 })
+    );
+    torus.position.set(0, 0.2, 0);
+    torus.rotation.x = Math.PI/2;
+    rcd.add(torus);
+
+    const wireGeo = new THREE.CylinderGeometry(0.06, 0.06, 2.55, 18);
+    const wireMats = [
+      new THREE.MeshStandardMaterial({ color: 0x4aa3ff, roughness: 0.35, metalness: 0.65 }), // N
+      new THREE.MeshStandardMaterial({ color: 0xff5a5a, roughness: 0.35, metalness: 0.65 }), // L1
+      new THREE.MeshStandardMaterial({ color: 0xffc44a, roughness: 0.35, metalness: 0.65 }), // L2
+      new THREE.MeshStandardMaterial({ color: 0x56f08c, roughness: 0.35, metalness: 0.65 })  // L3
+    ];
+    const wireX = [-0.36, -0.12, 0.12, 0.36];
+    for (let i=0;i<4;i++){
+      const w = new THREE.Mesh(wireGeo, wireMats[i]);
+      w.position.set(wireX[i], 0.2, 0);
+      w.rotation.x = Math.PI/2;
+      rcd.add(w);
+    }
+
+    const coil = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.26, 0.26, 0.78, 24),
+      new THREE.MeshStandardMaterial({ color: 0x3b2a1f, roughness: 0.6, metalness: 0.15, emissive: 0x000000 })
+    );
+    coil.position.set(-1.15, 0.65, -0.45);
+    coil.rotation.z = Math.PI/2;
+    rcd.add(coil);
+
+    const latch = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.95, 0.42), matMetal);
+    latch.position.set(-0.75, 1.05, -0.25);
+    rcd.add(latch);
+
+    const testRes = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.18), matMetal);
+    testRes.position.set(-0.95, 1.45, 0.35);
+    rcd.add(testRes);
+
+    // Contacts (4 poles)
+    const contacts = [];
+    for (let i=0;i<4;i++){
+      const z = -0.55 + i*0.36;
+      const fixed = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.55, 0.18), matMetal);
+      fixed.position.set(1.22, 0.25, z);
+      rcd.add(fixed);
+
+      const pivot = new THREE.Group();
+      pivot.position.set(1.02, 0.55, z);
+      rcd.add(pivot);
+
+      const moving = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.95, 0.16), matMetal);
+      moving.position.set(0.24, -0.25, 0);
+      pivot.add(moving);
+
+      const bus = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.95, 0.10), matCopper);
+      bus.position.set(0.45, -0.25, 0);
+      pivot.add(bus);
+
+      contacts.push({ fixed, pivot, z, poleIndex: i, fixedMesh: fixed, movingMesh: moving });
+    }
+
+    const link = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.75, 0.14), matMetal);
+    link.position.set(0.78, 1.05, 0.35);
+    rcd.add(link);
+
+    // PE visualization
+    const peBus = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.8, 18), matPE);
+    peBus.position.set(-2.05, -0.15, -0.85);
+    rcd.add(peBus);
+
+    const earthPlate = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 1.0), matPE);
+    earthPlate.position.set(-2.05, -2.0, -0.85);
+    rcd.add(earthPlate);
+
+    // ---------- Labels ----------
+    const labelGroup = new THREE.Group(); rcd.add(labelGroup);
+    const termLabelGroup = new THREE.Group(); rcd.add(termLabelGroup);
+
+    function addLabel(text, pos, opts){ const s = makeLabelSprite(text, opts); s.position.copy(pos); labelGroup.add(s); return s; }
+    function addTermLabel(text, pos, border){
+      const s = makeLabelSprite(text, { fontSize: 44, padding: 14, border });
+      s.position.copy(pos);
+      termLabelGroup.add(s);
+      return s;
+    }
+
+    addLabel("Summenstromwandler (Ringkern)", new THREE.Vector3(-2.8, 0.2, 0.0));
+    addLabel("Auslösespule (Trip)",           new THREE.Vector3(-2.35, 0.65, -0.55));
+    addLabel("Verriegelung/Mechanik",         new THREE.Vector3(-2.35, 1.05, -0.25));
+    addLabel("Kontaktpaket 4-polig",          new THREE.Vector3(2.45, 0.95, 0.2));
+    addLabel("Prüftaste (TEST)",              new THREE.Vector3(-1.85, 2.25, 1.05));
+    addLabel("Prüfwiderstand",                new THREE.Vector3(-1.85, 1.45, 0.35));
+    addLabel("PE/Erde (Visualisierung)",      new THREE.Vector3(-2.75, -1.35, -0.85), { border: "rgba(123,255,123,0.65)" });
+    addLabel("N links",                       new THREE.Vector3(-1.55, 2.8, 0.2), { fontSize: 42, padding: 14, border: "rgba(74,163,255,0.75)" });
+
+    for (let i=0;i<4;i++){
+      addTermLabel(termNames[i], new THREE.Vector3(termX[i],  2.45, 1.05), termBorders[i]);
+      addTermLabel(termNames[i], new THREE.Vector3(termX[i], -2.15, 1.05), termBorders[i]);
+    }
+
+    // ---------- LEDs ----------
+    const ledGroup = new THREE.Group(); rcd.add(ledGroup);
+    const ledGeo = new THREE.SphereGeometry(0.07, 18, 18);
+    const ledMats = {
+      on:  new THREE.MeshStandardMaterial({ color: 0x45c07a, roughness: 0.35, metalness: 0.05, emissive: 0x003300 }),
+      off: new THREE.MeshStandardMaterial({ color: 0xd74b4b, roughness: 0.35, metalness: 0.05, emissive: 0x330000 })
+    };
+    const ledZ = 1.06, ledY = -0.25, ledX = [-1.05, -0.35, 0.35, 1.05];
+    const leds = [];
+    for (let i=0;i<4;i++){
+      const led = new THREE.Mesh(ledGeo, ledMats.on);
+      led.position.set(ledX[i], ledY, ledZ);
+      ledGroup.add(led);
+      leds.push(led);
+
+      const t = makeLabelSprite(termNames[i], { fontSize: 34, padding: 10, border: termBorders[i] });
+      t.position.set(ledX[i], ledY - 0.33, ledZ);
+      t.scale.multiplyScalar(0.72);
+      ledGroup.add(t);
+    }
+    const legend = makeLabelSprite("Kontaktstatus: grün = geschlossen, rot = offen", { fontSize: 36, padding: 14 });
+    legend.position.set(0.0, -1.05, 1.06);
+    legend.scale.multiplyScalar(0.9);
+    ledGroup.add(legend);
+
+    // ---------- State ----------
+    const state = {
+      powerOn: true,
+      housingOpacity: 0.35,
+      showLabels: true,
+      showTerminalLabels: true,
+      showLEDs: true,
+      animateCurrent: true,
+      threePhase: true,
+      freqHz: 1.0,
+      leakagePath: true,
+      leakagePole: "L1",
+      pressTest: () => triggerTest(),
+      simulateFault: () => triggerFault(),
+      reset: () => { state.powerOn = true; faultPulse = 0; testPulse = 0; leakPulse = 0; guiControllers.powerOn.updateDisplay(); }
+    };
+    const leakageChoices = { "L1": 1, "L2": 2, "L3": 3, "N": 0 };
+
+    // Current markers
+    const markerGeo = new THREE.SphereGeometry(0.06, 18, 18);
+    const markers = [];
+    const markerMats = wireMats.map(m => new THREE.MeshStandardMaterial({
+      color: m.color, roughness: 0.35, metalness: 0.15, emissive: 0x000000
+    }));
+    for (let i=0;i<4;i++){
+      const mk = new THREE.Mesh(markerGeo, markerMats[i]);
+      mk.visible = false;
+      rcd.add(mk);
+      markers.push(mk);
+    }
+
+    // Leakage marker + path
+    const leakMarker = new THREE.Mesh(new THREE.SphereGeometry(0.075, 18, 18),
+      new THREE.MeshStandardMaterial({ color: 0x7bff7b, roughness: 0.35, metalness: 0.05, emissive: 0x003300 })
+    );
+    leakMarker.visible = false;
+    rcd.add(leakMarker);
+
+    const leakPath = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 2.2, 14), matPE);
+    leakPath.visible = false;
+    rcd.add(leakPath);
+
+    // Switch pose
+    function applySwitchPose(t){
+      leverPivot.rotation.x = THREE.MathUtils.lerp(0.75, -0.38, t);
+      link.rotation.x       = THREE.MathUtils.lerp(0.55, -0.28, t);
+      for (const c of contacts){
+        c.pivot.rotation.z = THREE.MathUtils.lerp(1.05, 0.15, t);
+      }
+    }
+    applySwitchPose(1);
+
+    let faultPulse = 0, testPulse = 0, leakPulse = 0;
+    function tripNow(){ state.powerOn = false; guiControllers.powerOn.updateDisplay(); faultPulse = 1.0; }
+    function triggerFault(){ if (state.powerOn) { leakPulse = 1.0; tripNow(); } }
+    function triggerTest(){ if (state.powerOn) { testPulse = 1.0; leakPulse = Math.max(leakPulse, 0.8); } }
+
+    // ---------- GUI ----------
+    const gui = new GUI({ width: 460 });
+    gui.title("Doepke DFS 4 – Steuerung");
+    const guiControllers = {
+      powerOn: gui.add(state, "powerOn").name("Schalter EIN/AUS"),
+      pressTest: gui.add(state, "pressTest").name("Testtaste drücken"),
+      simulateFault: gui.add(state, "simulateFault").name("Fehlerstrom simulieren"),
+      reset: gui.add(state, "reset").name("Reset (wieder EIN)"),
+      housingOpacity: gui.add(state, "housingOpacity", 0.05, 0.9, 0.01).name("Gehäuse-Transparenz"),
+      showLabels: gui.add(state, "showLabels").name("Bauteil-Beschriftung"),
+      showTerminalLabels: gui.add(state, "showTerminalLabels").name("Klemmen-Labels (N/L1/L2/L3)"),
+      showLEDs: gui.add(state, "showLEDs").name("LED Kontaktstatus"),
+      animateCurrent: gui.add(state, "animateCurrent").name("Stromfluss (Marker)"),
+      threePhase: gui.add(state, "threePhase").name("3~ phasenversetzt"),
+      freqHz: gui.add(state, "freqHz", 0.2, 3.0, 0.05).name("Anim.-Geschwindigkeit"),
+      leakagePath: gui.add(state, "leakagePath").name("Fehlerstrompfad (PE)"),
+      leakagePole: gui.add(state, "leakagePole", Object.keys(leakageChoices)).name("Leck an Leiter")
+    };
+
+    // ---------- Click picking / learning overlay ----------
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+
+    // Store explanation texts (didactic)
+    const explain = new Map();
+    function tag(obj, title, text){
+      obj.userData.pickable = true;
+      obj.userData.title = title;
+      obj.userData.text = text;
+      explain.set(obj.uuid, { title, text, obj });
+    }
+
+    // Tag key parts for clicking
+    tag(torus, "Summenstromwandler (Ringkern)",
+      "Alle Leiter (N, L1, L2, L3) laufen durch den Ringkern. Bei fehlerfreiem Betrieb ist die Summe der Ströme ≈ 0 → kein Signal. " +
+      "Bei Fehlerstrom (z. B. Ableitung nach PE) entsteht eine Differenz → der RCD löst aus.");
+
+    tag(coil, "Auslösespule (Trip)",
+      "Wenn der Ringkern eine Differenz erkennt, wird die Auslösemechanik angesteuert. Die Auslösespule triggert die Verriegelung, " +
+      "damit die Kontakte schnell öffnen.");
+
+    tag(latch, "Verriegelung / Mechanik",
+      "Mechanik hält den Schalter in EIN-Stellung. Bei Auslösung wird sie entriegelt → die Federkraft öffnet die Kontakte.");
+
+    // Tag contacts (one group explanation; clicking any contact shows same)
+    for (const c of contacts){
+      tag(c.fixedMesh, "Kontaktpaket (4-polig)",
+        "Hier werden N, L1, L2, L3 gleichzeitig getrennt/geschlossen. In EIN sind die Kontaktpaare geschlossen; bei Trip oder AUS werden sie geöffnet.");
+      tag(c.movingMesh, "Beweglicher Kontakt",
+        "Der bewegliche Kontakt klappt beim Schalten. In der Animation siehst du das Öffnen/Schließen der Kontaktstrecke.");
+    }
+
+    tag(testBtn, "Prüftaste (TEST)",
+      "Die Prüftaste erzeugt über einen internen Prüfwiderstand einen kleinen Differenzstrom (Imbalance), " +
+      "damit der RCD auslösen muss. Damit prüft man die Funktion (nur bei anliegender Versorgung).");
+
+    tag(testRes, "Prüfwiderstand",
+      "Der Prüfwiderstand ist Teil des Testkreises. Er erzeugt bei gedrückter TEST-Taste einen definierten Strom, der eine Differenz im Ringkern simuliert.");
+
+    tag(terminals, "Anschlussklemmen",
+      "Oben/ unten werden die Leiter angeschlossen. In dieser Darstellung: N links, dann L1, L2, L3. (Herstellerabhängig – hier didaktisch).");
+
+    tag(peBus, "PE/Erde (Visualisierung)",
+      "Der grüne Pfad zeigt symbolisch eine Ableitung nach PE/Erde. Dadurch stimmt Hin- und Rückstrom nicht mehr überein → der RCD löst aus.");
+
+    // include screws as pickable for "Klemmen"
+    for (const s of screwMeshes){
+      tag(s, "Klemmen / Schrauben",
+        "Die Klemmschrauben fixieren die Leiter. In der Animation sind oben/unten die Pole N, L1, L2, L3 beschriftet (N links).");
+    }
+
+    let selected = null;
+    function clearSelection(){
+      if (selected) highlightOff(selected);
+      selected = null;
+      setInfo("Lernmodus", "Klicke ein Bauteil an (z. B. Ringkern, Auslösespule, Kontakte, TEST), um eine Erklärung zu sehen.");
+    }
+
+    function onPointerDown(ev){
+      // Avoid if clicking on the GUI itself
+      // (lil-gui lives in DOM; simplest: ignore clicks within the info box)
+      const r = infoEl.getBoundingClientRect();
+      if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) return;
+
+      pointer.x = (ev.clientX / innerWidth) * 2 - 1;
+      pointer.y = -(ev.clientY / innerHeight) * 2 + 1;
+
+      raycaster.setFromCamera(pointer, camera);
+
+      const pickables = [];
+      scene.traverse(obj => { if (obj.userData?.pickable) pickables.push(obj); });
+
+      const hits = raycaster.intersectObjects(pickables, false);
+      if (!hits.length) return;
+
+      const obj = hits[0].object;
+      const data = explain.get(obj.uuid);
+      if (!data) return;
+
+      if (selected && selected !== obj) highlightOff(selected);
+      selected = obj;
+      highlightOn(obj);
+
+      setInfo(data.title, data.text);
+    }
+    renderer.domElement.addEventListener("pointerdown", onPointerDown);
+
+    // ---------- Loop ----------
+    const clock = new THREE.Clock();
+    function animate(){
+      requestAnimationFrame(animate);
+      const dt = clock.getDelta();
+      const time = clock.elapsedTime;
+
+      // toggles
+      matHousing.opacity = state.housingOpacity;
+      labelGroup.visible = state.showLabels;
+      termLabelGroup.visible = state.showTerminalLabels;
+      ledGroup.visible = state.showLEDs;
+
+      // smooth switching
+      const target = state.powerOn ? 1 : 0;
+      if (typeof animate.t === "undefined") animate.t = target;
+      animate.t = THREE.MathUtils.damp(animate.t, target, 9, dt);
+      applySwitchPose(animate.t);
+
+      // LED status (didactic)
+      for (const led of leds){
+        led.material = state.powerOn ? ledMats.on : ledMats.off;
+        led.material.emissiveIntensity = state.powerOn ? 0.55 : 0.45;
+      }
+
+      // life
+      torus.rotation.z += dt * 0.12;
+
+      // Test pulse
+      if (testPulse > 0){
+        testPulse = Math.max(0, testPulse - dt * 1.6);
+        testBtn.position.z = 1.06 - 0.06 * testPulse;
+
+        coil.material.emissive = new THREE.Color(0x220000);
+        coil.material.emissiveIntensity = 0.35 * testPulse;
+
+        if (testPulse < 0.15 && state.powerOn) { state.powerOn = false; guiControllers.powerOn.updateDisplay(); faultPulse = 1.0; }
+      } else {
+        testBtn.position.z = 1.06;
+      }
+
+      // Fault pulse
+      if (faultPulse > 0){
+        faultPulse = Math.max(0, faultPulse - dt * 2.4);
+        coil.material.emissive = new THREE.Color(0x330000);
+        coil.material.emissiveIntensity = 0.95 * faultPulse;
+        latch.rotation.y = Math.sin(time * 22) * 0.08 * faultPulse;
+      } else {
+        // don't overwrite highlight emissive if selected object is coil
+        if (selected !== coil) coil.material.emissiveIntensity = 0.0;
+        latch.rotation.y = 0;
+      }
+
+      // leakage decay
+      if (leakPulse > 0) leakPulse = Math.max(0, leakPulse - dt * 1.2);
+
+      // current markers (3~)
+      const showMarkers = state.animateCurrent && state.powerOn;
+      for (let i=0;i<4;i++){
+        const mk = markers[i];
+        mk.visible = showMarkers;
+        if (!showMarkers) continue;
+
+        const zSpan = 1.25;
+        if (state.threePhase && i !== 0) {
+          const phase = (i-1) * (2*Math.PI/3);
+          const s = Math.sin(2*Math.PI*state.freqHz*time + phase);
+          mk.position.set(wireX[i], 0.2, s * zSpan);
+        } else if (state.threePhase && i === 0) {
+          const s1 = Math.sin(2*Math.PI*state.freqHz*time + 0);
+          const s2 = Math.sin(2*Math.PI*state.freqHz*time + 2*Math.PI/3);
+          const s3 = Math.sin(2*Math.PI*state.freqHz*time + 4*Math.PI/3);
+          const sN = -(s1 + s2 + s3) / 3;
+          mk.position.set(wireX[0], 0.2, sN * zSpan);
+        } else {
+          const z = -zSpan + ((time*0.9 + i*0.25) % (2*zSpan));
+          mk.position.set(wireX[i], 0.2, z);
+        }
+      }
+
+      // leakage visualization
+      const showLeak = state.leakagePath && (leakPulse > 0);
+      leakMarker.visible = showLeak;
+      leakPath.visible = showLeak;
+
+      if (showLeak){
+        const poleIdx = ({ "N":0, "L1":1, "L2":2, "L3":3 }[state.leakagePole] ?? 1);
+        const start = new THREE.Vector3(wireX[poleIdx], 0.2, 0.0);
+        const end   = new THREE.Vector3(-2.05, -0.45, -0.85);
+
+        const t = (1.0 - leakPulse);
+        leakMarker.position.copy(start).lerp(end, t);
+        leakMarker.material.emissiveIntensity = 0.35 + 0.45 * leakPulse;
+
+        const mid = start.clone().add(end).multiplyScalar(0.5);
+        leakPath.position.copy(mid);
+
+        const dir = end.clone().sub(start);
+        const len = dir.length();
+        leakPath.scale.set(1, len / 2.2, 1);
+
+        const up = new THREE.Vector3(0, 1, 0);
+        const quat = new THREE.Quaternion().setFromUnitVectors(up, dir.clone().normalize());
+        leakPath.setRotationFromQuaternion(quat);
+
+        matPE.emissiveIntensity = 0.15 + 0.25 * leakPulse;
+      } else {
+        matPE.emissiveIntensity = 0.15;
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    // Resize
+    addEventListener("resize", () => {
+      camera.aspect = innerWidth/innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    // default info
+    setInfo("Lernmodus", "Klicke ein Bauteil an (Ringkern, Auslösespule, Kontakte, TEST, Klemmen, PE), um eine Erklärung zu sehen.");
+  </script>
+</body>
+</html>
